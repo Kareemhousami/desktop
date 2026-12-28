@@ -225,7 +225,9 @@ export class SectionFilterList<
   public componentWillReceiveProps(
     nextProps: ISectionFilterListProps<T, GroupIdentifier>
   ) {
-    this.setState(createStateUpdate(nextProps, this.state))
+    // The selection may have changed in the same batch as the props, in which
+    // case this.state is out of date.
+    this.setState(state => createStateUpdate(nextProps, state))
   }
 
   public componentDidUpdate(
@@ -698,6 +700,24 @@ function getFirstVisibleRow<T extends IFilterListItem, GroupIdentifier>(
   return InvalidRowIndexPath
 }
 
+/**
+ * Get the number of rows with the given item that come after the selected row,
+ * or 0 if another item is selected.
+ */
+function getOffsetFromLastMatch<T extends IFilterListItem, GroupIdentifier>(
+  { rows, selectedRow }: IFilterListState<T, GroupIdentifier>,
+  itemId: string
+): number {
+  if (getItemIdFromRowIndex(rows, selectedRow) !== itemId) {
+    return 0
+  }
+
+  return rows
+    .slice(selectedRow.section + 1)
+    .flat()
+    .filter(row => row.kind === 'item' && row.item.id === itemId).length
+}
+
 function createStateUpdate<T extends IFilterListItem, GroupIdentifier>(
   props: ISectionFilterListProps<T, GroupIdentifier>,
   state: IFilterListState<T, GroupIdentifier> | null
@@ -707,6 +727,7 @@ function createStateUpdate<T extends IFilterListItem, GroupIdentifier>(
   let selectedRow = InvalidRowIndexPath
   let section = 0
   const selectedItem = props.selectedItem
+  const matchingRows = new Array<RowIndexPath>()
   const groupIndices = []
 
   for (const [idx, group] of props.groups.entries()) {
@@ -731,10 +752,7 @@ function createStateUpdate<T extends IFilterListItem, GroupIdentifier>(
 
     for (const { item, matches } of items) {
       if (selectedItem && item.id === selectedItem.id) {
-        selectedRow = {
-          section,
-          row: groupRows.length,
-        }
+        matchingRows.push({ section, row: groupRows.length })
       }
 
       groupRows.push({ kind: 'item', item, matches })
@@ -742,6 +760,13 @@ function createStateUpdate<T extends IFilterListItem, GroupIdentifier>(
 
     rows.push(groupRows)
     section++
+  }
+
+  if (selectedItem && matchingRows.length > 0) {
+    // An item can be in more than one group, such as a recent repository. Stay
+    // in the group the user is in, otherwise use the last one.
+    const offset = state ? getOffsetFromLastMatch(state, selectedItem.id) : 0
+    selectedRow = matchingRows.at(-1 - offset) ?? matchingRows[0]
   }
 
   if (selectedRow.row < 0 && filter.length) {
